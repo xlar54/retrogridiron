@@ -549,7 +549,7 @@ def referee_sheet():
 
 # ---- big banners: white letters, red outline, a dark shadow ------------------------------
 
-BANNERS = ['TOUCHDOWN!', 'FIELD GOAL!', 'SAFETY!', 'INTERCEPTION!', 'FUMBLE!']
+BANNERS = ['TOUCHDOWN!', 'FIELD GOAL!', 'SAFETY!', 'INTERCEPTION!', 'FUMBLE!', 'SWITCH SIDES', 'HALF TIME!']
 BANNER_W, BANNER_H = 568, 48
 
 
@@ -570,6 +570,43 @@ def banner(text):
     px = out.load()
     for y in range(BANNER_H):                   # three colours, no smoothing
         for x in range(BANNER_W):
+            r, g, b, a = px[x, y]
+            if a < 128:
+                px[x, y] = (0, 0, 0, 0)
+            elif r < 60 and g < 60:
+                px[x, y] = (8, 8, 12, 255)
+            elif g > 150:
+                px[x, y] = (255, 255, 255, 255)
+            else:
+                px[x, y] = (230, 50, 40, 255)
+    return out
+
+
+def big_text(text, h, stretch=2.1, ref=None):
+    """text in the banners' style (white, red outline, dark shadow), h pixels tall, cropped:
+    the final score screen's FINAL, its digits and the dash (build_assets.py final_page).
+    ref: crop to that text's height instead (the dash, drawn to the digits' scale)"""
+    f = font('ariblk.ttf', 100)
+    probe = ImageDraw.Draw(Image.new('RGBA', (8, 8)))
+    bb = probe.textbbox((0, 0), text, font=f, stroke_width=9)
+    vb = probe.textbbox((0, 0), ref, font=f, stroke_width=9) if ref else bb
+    top, bot = min(bb[1], vb[1]), max(bb[3], vb[3])
+    tim = Image.new('RGBA', (bb[2] - bb[0] + 40, bot - top + 40), (0, 0, 0, 0))
+    ImageDraw.Draw(tim).text((20 - bb[0], 20 - top), text, font=f, fill=(255, 255, 255, 255),
+                             stroke_width=9, stroke_fill=(220, 30, 30, 255))
+    box = tim.getbbox()
+    if ref:
+        box = (box[0], 20 + vb[1] - top, box[2], 20 + vb[3] - top)
+    tim = tim.crop(box)
+    w = int(tim.width * (h - 4) / tim.height * stretch)
+    tim = tim.resize((w, h - 4), Image.LANCZOS)
+    out = Image.new('RGBA', (w + 3, h), (0, 0, 0, 0))
+    shadow = Image.new('RGBA', tim.size, (8, 8, 12, 255))
+    out.paste(shadow, (3, 3), tim)
+    out.alpha_composite(tim, (0, 0))
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
             r, g, b, a = px[x, y]
             if a < 128:
                 px[x, y] = (0, 0, 0, 0)
@@ -770,36 +807,57 @@ def helmet(team):
     d = ImageDraw.Draw(im)
     shell, dark = team['helmet'], shade(team['helmet'], -60)
     out = (16, 16, 20, 255)
-    cx, cy, r = W * 0.42, H * 0.52, H * 0.42
-    d.ellipse((cx - r * 1.12 - 6, cy - r - 6, cx + r * 1.12 + 6, cy + r + 6), fill=out)
-    d.ellipse((cx - r * 1.12, cy - r, cx + r * 1.12, cy + r), fill=shell + (255,))
+    cx, cy, r = W * 0.41, H * 0.48, H * 0.40
+    rx, ry = r * 1.06, r
+    # the shell: a dome over the top, then (front to back) the brow, the face opening, the
+    # jaw flap down to the chin, a near-straight bottom edge and the flared back at the neck
+    import math
+    pts = [(cx + rx * math.cos(math.radians(a)), cy + ry * math.sin(math.radians(a)))
+           for a in range(160, 346, 5)]
+    for fx, fy in ((1.00, -0.16), (0.93, -0.04), (0.66, 0.06), (0.62, 0.30), (0.70, 0.60),
+                   (0.72, 0.88), (0.62, 1.00), (0.35, 0.92), (0.00, 0.80), (-0.45, 0.70),
+                   (-0.80, 0.64), (-0.96, 0.66), (-1.00, 0.60), (-0.97, 0.48)):
+        pts.append((cx + rx * fx, cy + ry * fy))
+    d.polygon(pts, fill=shell + (255,))
     # shading: darker toward the bottom and the back, a highlight on top
     sh = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).ellipse((cx - r * 1.12, cy - r * 0.1, cx + r * 1.12, cy + r * 1.3), fill=dark + (110,))
+    ImageDraw.Draw(sh).ellipse((cx - rx * 1.1, cy - ry * 0.05, cx + rx * 1.1, cy + ry * 1.5), fill=dark + (110,))
     mask = Image.new('L', (W, H), 0)
-    ImageDraw.Draw(mask).ellipse((cx - r * 1.12, cy - r, cx + r * 1.12, cy + r), fill=255)
+    ImageDraw.Draw(mask).polygon(pts, fill=255)
     im.paste(Image.alpha_composite(im, sh), (0, 0), mask)
     d = ImageDraw.Draw(im)
-    d.ellipse((cx - r * 0.6, cy - r * 0.9, cx + r * 0.3, cy - r * 0.5), fill=shade(shell, 80) + (255,))
+    d.ellipse((cx - rx * 0.6, cy - ry * 0.9, cx + rx * 0.3, cy - ry * 0.5), fill=shade(shell, 80) + (255,))
     # the centre stripe over the top
-    d.arc((cx - r * 1.05, cy - r * 0.95, cx + r * 1.05, cy + r * 0.95), 200, 330, fill=team['stripe'] + (255,),
+    d.arc((cx - rx * 0.97, cy - ry * 0.95, cx + rx * 0.97, cy + ry * 0.95), 200, 330, fill=team['stripe'] + (255,),
           width=int(4.8 * s))
-    # the opening at the front, the face mask (the decal covers where the ear hole would be)
-    d.rectangle((cx + r * 0.62, cy + r * 0.05, cx + r * 1.15, cy + r * 1.05), fill=(0, 0, 0, 0))
-    d.chord((cx + r * 0.5, cy - r * 0.15, cx + r * 1.2, cy + r * 1.05), 270, 90, fill=(0, 0, 0, 0))
+    # the bottom edge's rim, then the outline
+    d.line([(cx + rx * fx, cy + ry * fy) for fx, fy in ((0.60, 0.95), (0.35, 0.87), (0.00, 0.75),
+                                                        (-0.45, 0.65), (-0.80, 0.59))],
+           fill=dark + (255,), width=int(2 * s), joint='curve')
+    d.line(pts + [pts[0]], fill=out, width=int(1.6 * s), joint='curve')
+    # the face mask: bars from the brow and the jaw out to a front upright, down to the chin
     mask_c = team['mask'] + (255,)
-    for k, y in enumerate((cy + r * 0.12, cy + r * 0.45, cy + r * 0.78)):
-        d.line((cx + r * 0.55, y, cx + r * 1.45, y + r * 0.05), fill=out, width=int(3.4 * s))
-        d.line((cx + r * 0.55, y, cx + r * 1.45, y + r * 0.05), fill=mask_c, width=int(2 * s))
-    d.line((cx + r * 1.4, cy + r * 0.05, cx + r * 1.4, cy + r * 0.9), fill=out, width=int(3.4 * s))
-    d.line((cx + r * 1.4, cy + r * 0.05, cx + r * 1.4, cy + r * 0.9), fill=mask_c, width=int(2 * s))
-    d.line((cx + r * 0.55, cy + r * 0.12, cx + r * 0.65, cy + r * 1.0), fill=mask_c, width=int(2 * s))
+    fx = cx + rx * 1.36
+    bars = [((cx + rx * 0.96, cy - ry * 0.06), (fx, cy + ry * 0.04)),
+            ((cx + rx * 0.66, cy + ry * 0.36), (fx, cy + ry * 0.40)),
+            ((cx + rx * 0.70, cy + ry * 0.70), (fx - rx * 0.03, cy + ry * 0.76)),
+            ((fx, cy + ry * 0.02), (fx - rx * 0.08, cy + ry * 1.02)),
+            ((fx - rx * 0.08, cy + ry * 1.02), (cx + rx * 0.66, cy + ry * 0.98)),
+            ((cx + rx * 0.66, cy + ry * 0.10), (cx + rx * 0.72, cy + ry * 0.84))]
+    for w, col in ((3.4, out), (2.0, mask_c)):
+        for a, b in bars:
+            d.line((a, b), fill=col, width=int(w * s))
     small = im.resize((HELMET_W, HELMET_H), Image.LANCZOS)
     px = small.load()
     for y in range(HELMET_H):
         for x in range(HELMET_W):
             r_, g, b, a = px[x, y]
             px[x, y] = (r_, g, b, 255) if a >= 110 else (0, 0, 0, 0)
+    for y in range(HELMET_H):                       # (no lone pixels left by the resize)
+        for x in range(HELMET_W):
+            if px[x, y][3] and not any(0 <= x + dx < HELMET_W and 0 <= y + dy < HELMET_H and
+                                       px[x + dx, y + dy][3] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                px[x, y] = (0, 0, 0, 0)
     return small
 
 
@@ -885,8 +943,32 @@ def decals():
     return sheet
 
 
+FINAL_H = 40                    # final.png: FINAL (rows 0..39), the digits 0..9, then the dash
+DIGIT_W, DIGIT_H = 64, 48       # a digit's cell (8 x 6 characters)
+
+
+def final():
+    """the final score screen: FINAL and the dash between the scores, drawn on the board,
+    and the score's digits (build_assets.py puts them on the board's colour; src/stats.asm
+    writes the digits' characters into the map)"""
+    sheet = Image.new('RGBA', (10 * DIGIT_W, FINAL_H + 2 * DIGIT_H), (0, 0, 0, 0))
+    t = big_text('FINAL', FINAL_H)
+    sheet.alpha_composite(t, ((sheet.width - t.width) // 2, 0))
+    stretch = 2.1
+    while True:
+        digs = [big_text(str(d), DIGIT_H, stretch) for d in range(10)]
+        if max(g.width for g in digs) <= DIGIT_W - 2:
+            break
+        stretch -= 0.05
+    for d, g in enumerate(digs):
+        sheet.alpha_composite(g, (d * DIGIT_W + (DIGIT_W - g.width) // 2, FINAL_H))
+    dash = big_text('-', DIGIT_H, stretch, ref='0')             # the digits' size and height
+    sheet.alpha_composite(dash, ((DIGIT_W - dash.width) // 2, FINAL_H + DIGIT_H))
+    return sheet
+
+
 PARTS = {'helmets': helmets, 'decals': decals, 'field': field, 'players': players, 'misc': misc, 'referee': referee_sheet,
-         'banners': banners, 'title': title}
+         'banners': banners, 'title': title, 'final': final}
 
 
 def main():

@@ -158,6 +158,7 @@ team_ctrl:      .byte 1, 0              ; 0 CPU, 1 player 1, 2 player 2
 spin_t:         .byte 0
 spin_cool:      .byte 0
 kick_t:         .byte 0
+kicked:         .byte 0                 ; 1: this play's punt or field goal was kicked
 throw_pose_t:   .byte 0
 target_pick:    .byte $ff               ; receiver the human QB would throw to now
 lineup_t:       .byte 0
@@ -666,10 +667,12 @@ setup_common:
         sta target_pick
         lda #BS_DEAD
         sta ball_state
+        jsr live_clock_start
         lda #0
         sta play_result
         sta play_frame
         sta play_frame+1
+        sta kicked
         sta thrown
         sta spin_t
         sta spin_cool
@@ -964,7 +967,15 @@ _move:  ldx mo_idx
         jsr _step
         ldx mo_def                      ; man coverage: his defender goes with him
         bmi _out
-        ldy mo_idx
+        lda off_team                    ; (unless a person has him: he moves him)
+        eor #1
+        tay
+        lda team_ctrl,y
+        beq +
+        txa
+        cmp human,y
+        beq _out
++       ldy mo_idx
         lda p_yl,y
         sta p_tyl,x
         lda p_yh,y
@@ -1009,13 +1020,10 @@ _t:     sty ph_team
         bne _d
         lda qb_idx
         bra _set
-_d:     lda gtimer                      ; defense: the middle linebacker at first; fire
-        cmp #1                          ; moves to the next defender (line, backers,
-        beq _dflt                       ; corners, safeties, around)
-        lda pre_pick,y
-        cmp #NP
-        bcc _dsw
-_dflt:  lda def_base
+_d:     lda pre_pick,y                  ; defense: the middle linebacker at first (gs_lineup
+        cmp #NP                         ; clears the pick); fire moves to the next defender
+        bcc _dsw                        ; (line, backers, corners, safeties, around)
+        lda def_base
         clc
         adc #5
         sta pre_pick,y
@@ -1581,6 +1589,8 @@ _done:  ; snap everyone to the mark
         bne +
         lda #$fe                        ; on the tee
 +       sta carrier
+        lda off_team                    ; (the triangles' colours go by the ball's team)
+        sta carrier_team
         lda los_x
         sta ball_x
         lda los_x+1
@@ -1845,6 +1855,7 @@ sim_snap:
         lda #0
         sta play_frame
         sta play_frame+1
+        jsr live_clock_start
         ldx #0
 _p:     lda #$ff
         sta p_pose,x

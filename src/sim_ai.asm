@@ -419,7 +419,67 @@ wp_target:
         adc sp2+1
         sta sp1+1
         ply
-        jmp clamp_y
+        jsr clamp_y
+        jmp rt_endzone
+
+; a receiver's target past the back of an end zone: he stays in it, EZ_DEEP inside the
+; end line, and zigzags across it (4 yards up or down from where he is, the way changing
+; every 32 frames; receivers are out of step) instead of running out of it
+EZ_DEEP         = 24
+rt_endzone:
+        lda p_state,x
+        cmp #ST_ROUTE
+        bne _out
+        lda sp0+1                       ; past the left end line's limit (or below 0)?
+        bmi _lo
+        bne +
+        lda sp0
+        cmp #EZ_DEEP
+        bcc _lo
++       lda sp0+1                       ; past the right one's?
+        cmp #>(FIELD_LEN - EZ_DEEP)
+        bcc _out
+        bne _hi
+        lda sp0
+        cmp #<(FIELD_LEN - EZ_DEEP)
+        bcc _out
+_hi:    lda #<(FIELD_LEN - EZ_DEEP)
+        sta sp0
+        lda #>(FIELD_LEN - EZ_DEEP)
+        sta sp0+1
+        bra _zig
+_lo:    lda #EZ_DEEP
+        sta sp0
+        lda #0
+        sta sp0+1
+_zig:   lda p_yl,x
+        sta sp1
+        lda p_yh,x
+        sta sp1+1
+        txa
+        asl a
+        asl a
+        asl a
+        clc
+        adc play_frame
+        and #$20
+        beq _up
+        clc
+        lda sp1
+        adc #64
+        sta sp1
+        bcc +
+        inc sp1+1
++       jmp clamp_y
+_up:    sec
+        lda sp1
+        sbc #64
+        sta sp1
+        bcs +
+        dec sp1+1
++       jmp clamp_y
+_out:   rts
+FIELD_LEN       = 1920                  ; end line to end line (x 0 .. 1919)
 
 ai_route:
         lda p_wp,x
@@ -457,6 +517,7 @@ _go:    ; keep going the way he's running
         lda #48
         jsr add_lead
         jsr clamp_y
+        jsr rt_endzone                  ; (not out the back of an end zone)
         jmp seek_sp
 _stop:  jmp ai_idle
 
@@ -1712,6 +1773,7 @@ LK_ONSIDE       = 2                     ; anyone (an onside kick)
 loose_kind:     .byte 0
 fumbled:        .byte 0                 ; the ball came loose on this play
 fumble_team:    .byte 0                 ; ... from this team
+fum_x:          .word 0                 ; where the first one came loose
 
 ; the carrier (sim_i) loses the ball when tackler Y hits him
 fumble:
@@ -1730,8 +1792,16 @@ fumble:
         sta p_timer,x
         lda #ST_PURSUE
         sta p_after,x
-        lda #1
+        lda fumbled                     ; the play's first fumble: where it came loose (the
+        bne +                           ; stats measure a strip sack to it)
+        lda ball_x
+        sta fum_x
+        lda ball_x+1
+        sta fum_x+1
++       lda #1
         sta fumbled
+        lda #0                          ; a holder's or punter's fumble: no kick any more
+        sta kick_t
         lda carrier_team
         sta fumble_team
         ; the ball bounces up to 3 yards away
@@ -2518,6 +2588,8 @@ rand_y:
 
 ; punt or field goal, kick_t after the snap
 do_kick:
+        lda #1                          ; (the stats count only kicks that happened)
+        sta kicked
         lda play_kind
         cmp #PK_FG
         bne +

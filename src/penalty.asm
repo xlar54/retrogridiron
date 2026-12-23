@@ -435,11 +435,17 @@ _yes:   sec
 
 ; yards gained on the play (res_x against the line of scrimmage, signed) -> gp0
 play_gain:
-        sec
         lda res_x
-        sbc los_x
         sta gp0
         lda res_x+1
+        sta gp0+1
+; the same from x = gp0 (stats.asm: a strip sack's yards, to where the ball came loose)
+x_gain:
+        sec
+        lda gp0
+        sbc los_x
+        sta gp0
+        lda gp0+1
         sbc los_x+1
         sta gp0+1
         lda off_dir
@@ -545,7 +551,8 @@ _rep2:  lda #<t_rep
         lda #<t_down_
         ldy #>t_down_
         jmp pen_l3_add
-_fst:   lda #<t_fdn
+_fst:   jsr stats_fd                    ; (a first down by penalty)
+        lda #<t_fdn
         ldy #>t_fdn
         jsr pen_l3_add
 _first: jmp first_down
@@ -578,6 +585,7 @@ _moved:
         ror gp0
         dey
         bne -
+        jsr stats_pen                   ; (gp0 = the yards)
         lda #0
         sta pen_l3
         ldx pen_kind
@@ -1270,6 +1278,8 @@ BN_FG           = 1
 BN_SAFETY       = 2
 BN_INT          = 3
 BN_FUMBLE       = 4
+BN_SWITCH       = 5                     ; SWITCH SIDES (after the 1st and 3rd quarters, overtime)
+BN_HALF         = 6                     ; HALF TIME! (stays up until fire: game.asm gs_half)
 BANNER_FRAMES   = 150
 banner_id:      .byte 0
 banner_show:

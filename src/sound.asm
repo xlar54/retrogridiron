@@ -12,15 +12,17 @@ SFX_CATCH       = 4
 SFX_CHEER       = 5
 SFX_BLIP        = 6
 SFX_BUZZER      = 7
-;               whistle hike  hit   kick  catch cheer blip  buzzer
-sfx_voice:  .byte 0,    7,    7,    14,   14,   0,    14,   0
-sfx_wave:   .byte $11,  $81,  $81,  $11,  $81,  $81,  $41,  $21
-sfx_fhi:    .byte $68,  $1c,  $0a,  $14,  $38,  $28,  $30,  $07
-sfx_fstep:  .byte $02,  $fe,  $ff,  $fe,  $00,  $00,  $02,  $00
-sfx_len:    .byte 28,   6,    12,   8,    3,    110,  5,    60
-sfx_ad:     .byte $00,  $00,  $00,  $00,  $00,  $6a,  $00,  $00
-sfx_sr:     .byte $f0,  $a0,  $a8,  $a6,  $80,  $a9,  $a0,  $f0
-sfx_prio:   .byte 2,    0,    1,    1,    0,    3,    0,    3
+SFX_POP         = 8                     ; a firework bursts (fireworks.asm): a bang that
+SFX_POP2        = 9                     ; falls away; two voices so bursts can overlap
+;               whistle hike  hit   kick  catch cheer blip  buzzer pop    pop2
+sfx_voice:  .byte 0,    7,    7,    14,   14,   0,    14,   0,     7,     14
+sfx_wave:   .byte $11,  $81,  $81,  $11,  $81,  $81,  $41,  $21,   $81,   $81
+sfx_fhi:    .byte $68,  $1c,  $0a,  $14,  $38,  $28,  $30,  $07,   $30,   $28
+sfx_fstep:  .byte $02,  $fe,  $ff,  $fe,  $00,  $00,  $02,  $00,   $fd,   $fd
+sfx_len:    .byte 28,   6,    12,   8,    3,    110,  5,    60,    14,    14
+sfx_ad:     .byte $00,  $00,  $00,  $00,  $00,  $6a,  $00,  $00,   $09,   $09
+sfx_sr:     .byte $f0,  $a0,  $a8,  $a6,  $80,  $a9,  $a0,  $f0,   $09,   $09
+sfx_prio:   .byte 2,    0,    1,    1,    0,    3,    0,    3,     1,     1
 
 ; init all four SIDs, volume up
 snd_init:
@@ -277,6 +279,13 @@ crowd_volumes:
         lsr a
         clc
         adc tmp0
+        bcc +
+        lda #255
++       ldx gstate                      ; the final score: louder than ever (full roar)
+        cpx #GS_FINAL
+        bne +
+        ldx crowd_lvl
+        cpx #250
         bcc +
         lda #255
 +       sta AUD_CH0 + 16 + 9

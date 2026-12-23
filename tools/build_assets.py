@@ -7,8 +7,11 @@ Reads (made by tools/art.py and tools/crowd.py, then free to edit by hand):
   misc.png      16 x 8 cells: ball x4, shadow, P1 / P2 rings, arrow, flag, first-down line,
                 the green and red triangles (frames 20, 21: their bands are cycled colours)
   referee.png   32 x 32 cells: the referee's walk and signals (art.py REF_POSES)
-  banners.png   568 x 48 rows: TOUCHDOWN!, FIELD GOAL!, SAFETY!, INTERCEPTION!
+  banners.png   568 x 48 rows: TOUCHDOWN!, FIELD GOAL!, SAFETY!, INTERCEPTION!, FUMBLE!,
+                SWITCH SIDES, HALF TIME! (art.py BANNERS)
   title.png     640 x 184 title picture
+  final.png     640 x 136: FINAL (40 rows), the digits 0-9 in 64 x 48 cells, then the dash
+                (the final score screen; white / red / near black, the rest see-through)
   crowd_murmur.wav, crowd_roar.wav (10000 Hz), whistle.wav (16000 Hz), 8-bit mono
 Writes:
   src/gen/palette.asm   256 colours (the field's; see the layout below), the title's 168
@@ -43,7 +46,8 @@ import m65assets as m
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from art import (KITS, REF_POSES, BANNERS, BANNER_W, BANNER_H, EZ_KEY, HELMET_W, HELMET_H,  # noqa: E402
-                 DECALS, DECAL_W, DECAL_H)
+                 DECALS, DECAL_W, DECAL_H, FINAL_H, DIGIT_W, DIGIT_H)
+import playbook_art  # noqa: E402
 
 A = m.SRC_ASSETS
 FIXED = [
@@ -91,6 +95,9 @@ ATTIC_WHISTLE = 0x80F8000
 ATTIC_HELMS = 0x8100000
 ATTIC_DECALS = 0x8130000                # (the helmets take 135 KB)
 BANNER_STRIDE = 0x4000
+ATTIC_BOOK = 0x8160000                  # the playbook pages, BOOK_STRIDE each
+BOOK_STRIDE = 0x20000
+BOOK_MAP_SPACE = 0x1000                 # each page: its 81 x 23 word map, then its tiles
 CROWD_RATE = 10000
 WHISTLE_RATE = 16000
 CROWD_MAX = 0x6000                      # each loop's chip-RAM space (src/sound.asm:
@@ -162,6 +169,51 @@ def tiles_of(idx, width, rows, cols, base_char, stride_cols=None, blank_last=Fal
                 tiles.append(t)
             cmap.append(base_char + tile_of[t])
     return tiles, cmap
+
+
+FIN_ROW0 = 16                           # the final score screen's digits: rows 16..21
+FIN_TEXT_Y = 80                         # FINAL: rows 10..14 (the helmets 1..6, the names 8)
+
+
+def final_page():
+    """the final score screen: the board with FINAL in the middle and chalk lines between
+    the teams (the game draws the helmets, the names and the score); and the digits' tiles,
+    every character of every digit in order (not shared: the game works out their numbers)"""
+    sheet = Image.open(os.path.join(A, 'final.png')).convert('RGBA')
+    assert sheet.size == (10 * DIGIT_W, FINAL_H + 2 * DIGIT_H), 'final.png is the wrong size'
+    board = playbook_art.BOARD
+
+    def ink(p):
+        r, g, b, a = p
+        if a < 128:
+            return board
+        if r < 60 and g < 60:
+            return 15
+        return 1 if g > 150 else 5
+
+    page = Image.new('P', (640, 184), board)
+    word = sheet.crop((0, 0, sheet.width, FINAL_H))
+    page.putdata([ink(word.getpixel((x, y - FIN_TEXT_Y))) if FIN_TEXT_Y <= y < FIN_TEXT_Y + FINAL_H else
+                  board for y in range(184) for x in range(640)])
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(page)
+    d.line([(320, 6), (320, 72)], fill=playbook_art.CHALK)          # between the helmets
+    d.rectangle([16, 2, 623, 181], outline=playbook_art.DARK)
+    dash = sheet.crop((0, FINAL_H + DIGIT_H, DIGIT_W, FINAL_H + 2 * DIGIT_H))   # between the scores,
+    x0, y0 = 320 - DIGIT_W // 2, FIN_ROW0 * 8 - 3                    # centred on the middle line
+    # (3 up: the font's hyphen sits a little below the digits' middle)
+    for y in range(DIGIT_H):
+        for x in range(DIGIT_W):
+            p = dash.getpixel((x, y))
+            if p[3] >= 128:
+                page.putpixel((x0 + x, y0 + y), ink(p))
+    tiles = []
+    for dg in range(10):
+        for r in range(DIGIT_H // 8):
+            for c in range(DIGIT_W // 8):
+                tiles.append(bytes(ink(sheet.getpixel((dg * DIGIT_W + c * 8 + x, FINAL_H + r * 8 + y)))
+                                   for y in range(8) for x in range(8)))
+    return page, tiles
 
 
 def field_data():
@@ -323,6 +375,23 @@ def build():
     assert need <= ovl_chars, 'field tiles leave %d overlay characters, %d needed' % (ovl_chars, need)
     assert len(ttiles) * 64 <= TILE_END - TILE_CHIP, 'too many title characters'
 
+    # the playbook pages: drawn in the fixed colours, so they need no palette of their own
+    pages, book_off = playbook_art.book_pages()
+    book_parts, book_tiles = [], []
+    fin_page, fin_digits = final_page()
+    for p, img in enumerate(pages + [playbook_art.stats_page(), fin_page]):  # (the stats, the final)
+        ptiles, pmap = tiles_of(list(img.getdata()), 640, 23, 80, TILE_CHIP // 64, blank_last=True)
+        if img is fin_page:                     # the digits' characters follow, in order
+            fin_dchar0 = TILE_CHIP // 64 + len(ptiles)
+            ptiles = ptiles + fin_digits
+            assert TILE_CHIP + len(ptiles) * 64 <= ovl_chip, \
+                'the final score page runs into the overlay area (the helmets go there)'
+        pm = b''.join(bytes([t & 255, t >> 8]) for t in pmap)
+        part = pm + bytes(BOOK_MAP_SPACE - len(pm)) + b''.join(ptiles)
+        assert len(part) <= BOOK_STRIDE and len(ptiles) * 64 <= TILE_END - TILE_CHIP, 'playbook page too big'
+        book_parts.append(('BOOK%d' % p, part, ATTIC_BOOK + p * BOOK_STRIDE))
+        book_tiles.append(len(ptiles))
+
     fmap_b = b''.join(bytes([t & 255, t >> 8]) for t in fmap)
     tmap_b = b''.join(bytes([t & 255, t >> 8]) for t in tmap)
     crowd = [read_wav('crowd_murmur.wav', CROWD_RATE, CROWD_MAX), read_wav('crowd_roar.wav', CROWD_RATE, CROWD_MAX)]
@@ -341,7 +410,8 @@ def build():
                                 ('BANNR', bytes(ban_b), ATTIC_BANNERS),
                                 ('TTILE', b''.join(ttiles), ATTIC_TTILES), ('TMAP', tmap_b, ATTIC_TMAP),
                                 ('WHSTL', whistle, ATTIC_WHISTLE),
-                                ('HELMS', helm_b, ATTIC_HELMS), ('DECAL', bytes(dec_b), ATTIC_DECALS)):
+                                ('HELMS', helm_b, ATTIC_HELMS), ('DECAL', bytes(dec_b), ATTIC_DECALS),
+                                *book_parts):
         for name, off, ln in m.write_parts(prefix, data):
             files.append((name, attic + off, ln))
         areas.append((attic, attic + len(data), prefix))
@@ -406,7 +476,20 @@ def build():
         'DECAL_OBJS              = %d' % (DECAL_W // 16),
         'DECAL_ROWS              = %d' % (DECAL_H // 8),
         'WHISTLE_RATE            = %d' % WHISTLE_RATE,
-    ], 'field tiles, sprite layout, attic addresses')
+        'ATTIC_BOOK              = $%07x   ; playbook page p at p * BOOK_STRIDE: map, then tiles' % ATTIC_BOOK,
+        'BOOK_STRIDE             = $%05x' % BOOK_STRIDE,
+        'BOOK_MAP_SPACE          = $%04x' % BOOK_MAP_SPACE,
+        'BOOK_PAGES              = %d' % len(pages),
+        'BOOK_OFF_PAGES          = %d   ; offense pages first, then the defense' % book_off,
+        'BOOK_STATS              = %d   ; (page number of the game stats board)' % len(pages),
+        'BOOK_FINAL              = %d   ; (the final score screen)' % (len(pages) + 1),
+        'FIN_DCHAR0              = %d   ; its digits: d, row r, column c at d * FIN_DSTEP + r * FIN_DW + c'
+        % fin_dchar0,
+        'FIN_DW                  = %d' % (DIGIT_W // 8),
+        'FIN_DH                  = %d' % (DIGIT_H // 8),
+        'FIN_DSTEP               = %d' % (DIGIT_W // 8 * DIGIT_H // 8),
+        'FIN_ROW0                = %d   ; the digits\' first row' % FIN_ROW0,
+    ],'field tiles, sprite layout, attic addresses')
 
     lines = ['kit_pal:                ; %d colours a kit, r g b' % KIT_COLOURS]
     for p in kpals:
@@ -419,9 +502,13 @@ def build():
         lines.append('kn_%d:           .null "%s"' % (i, k['name']))
     lines += m.asm_bytes('decal_rgb', bytes(c for rgb in dpal for c in rgb), per_line=24)
     lines.append('banner_tiles:   .byte ' + ', '.join(str(len(t)) for _, t in ban))
+    lines.append('book_tbytes_lo: .byte ' + ', '.join('<%d' % (n * 64) for n in book_tiles))
+    lines.append('book_tbytes_hi: .byte ' + ', '.join('>%d' % (n * 64) for n in book_tiles))
+    lines.append('book_tbytes_bk: .byte ' + ', '.join('`%d' % (n * 64) for n in book_tiles))
     m.write_gen('tables.asm', lines, 'kit colours and names, banner sizes')
-    print('assets: %d field tiles, %d overlay chars free (%d needed), %d title tiles, %d kits, banners %s'
-          % (len(tiles), ovl_chars, need, len(ttiles), len(KITS), [len(t) for _, t in ban]))
+    print('assets: %d field tiles, %d overlay chars free (%d needed), %d title tiles, %d kits, banners %s, '
+          'playbook pages %s tiles' % (len(tiles), ovl_chars, need, len(ttiles), len(KITS),
+                                       [len(t) for _, t in ban], book_tiles))
 
 
 if __name__ == '__main__':

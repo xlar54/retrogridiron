@@ -15,6 +15,10 @@ GS_DEAD         = 5                     ; whistle: the result shows for a moment
 GS_OVER         = 6
 GS_OPTIONS      = 7                     ; the options screen (screens.asm)
 GS_PENALTY      = 8                     ; the referee signals a foul (penalty.asm)
+GS_BOOK         = 9                     ; the playbook pages (F1 while calling plays)
+GS_HALF         = 10                    ; the HALF TIME! banner, until fire
+GS_STATS        = 11                    ; the game stats (stats.asm): at half time, after the game
+GS_FINAL        = 12                    ; the final score: helmets, FINAL and the score (stats.asm)
 
 NX_SCRIM        = 0
 NX_KICKOFF      = 1
@@ -69,6 +73,10 @@ meter_p:        .byte 0
 meter_pd:       .byte 2
 meter_a:        .byte 0
 meter_ad:       .byte 3
+book_list:      .fill BOOK_PAGES        ; the playbook pages to show, in order
+book_n:         .byte 0
+book_i:         .byte 0
+book_cam:       .word 0                 ; the camera, kept while the pages show
 
 ;---------------------------------------------------------------------------------------
 game_init:
@@ -134,6 +142,10 @@ hud_flash:
         beq _out
         cmp #GS_OPTIONS
         beq _out
+        cmp #GS_STATS
+        beq _out
+        cmp #GS_FINAL
+        beq _out
         ldx #46
         ldy #1
         jsr hud_at
@@ -150,7 +162,7 @@ hud_flash:
         jmp hud_puts
 _out:   rts
 gs_tab: .word gs_title, gs_call, gs_lineup, gs_presnap, gs_live, gs_dead, gs_over
-        .word gs_options, gs_penalty
+        .word gs_options, gs_penalty, gs_book, gs_half, gs_stats, gs_final
 
 ;---------------------------------------------------------------------------------------
 ; the picture of one frame (main loop): the title / options over the title picture, or
@@ -160,6 +172,12 @@ game_draw:
         cmp #GS_TITLE
         beq _menu
         cmp #GS_OPTIONS
+        beq _menu
+        cmp #GS_BOOK
+        beq _menu
+        cmp #GS_STATS
+        beq _menu
+        cmp #GS_FINAL
         beq _menu
         jsr cam_update
         jsr vid_begin
@@ -177,6 +195,14 @@ _menu:  lda #0
         cmp #GS_OPTIONS
         bne +
         jsr options_draw
++       lda gstate
+        cmp #GS_STATS
+        bne +
+        jsr stats_draw
++       lda gstate
+        cmp #GS_FINAL
+        bne +
+        jsr final_draw
 +       jmp vid_flip
 
 ;---------------------------------------------------------------------------------------
@@ -231,10 +257,12 @@ between_plays:
         beq _run
         cmp #GS_PRESNAP
         beq _run
+        cmp #GS_BOOK                    ; reading the playbook: the clock still runs off,
+        beq _tick                       ; and the quarter ends back at the play call
         clc
         rts
 _run:   jsr timeout_check
-        lda runoff
+_tick:  lda runoff
         beq _chk
         dec runoff_t
         bne _chk
@@ -246,6 +274,8 @@ _run:   jsr timeout_check
         jsr clock_sub
 _chk:   lda gstate
         cmp #GS_DEAD                    ; (after the whistle next_play looks)
+        beq _no
+        cmp #GS_BOOK
         beq _no
         lda pat_mode
         bne _no
@@ -345,22 +375,30 @@ _no:    clc
         rts
 
 ; clock -= gp0 seconds; in the 2nd and 4th quarters the clock stops once when it gets to
-; 2:00 or below (the two-minute warning: after the play that crossed it, as in the NFL)
+; 2:00 or below (the two-minute warning: after the play that crossed it, as in the NFL).
+; clock_sub_ref: the same, but the clock "before" is clk_ref (run_clock: the clock at the
+; snap, as the play's own seconds came off while it ran: live_clock_tick)
+clk_ref:        .word 0
 clock_sub:
+        lda clock
+        sta clk_ref
+        lda clock+1
+        sta clk_ref+1
+clock_sub_ref:
+        jsr clock_dec
         lda tmw_done
-        bne _plain
+        bne _out
         lda quarter
         cmp #2
         beq +
         cmp #4
-        bne _plain
-+       lda clock+1
+        bne _out
++       lda clk_ref+1                   ; at 2:01 or more before
         bne +
-        lda clock
+        lda clk_ref
         cmp #121
-        bcc _plain
-+       jsr _plain
-        lda clock+1
+        bcc _out
++       lda clock+1                     ; and 2:00 or less now
         bne _out
         lda clock
         cmp #121
@@ -375,7 +413,46 @@ clock_sub:
         lda #WH_DOUBLE
         jmp whistle
 _out:   rts
-_plain: sec
+
+; the play's clock: one second off every 50 frames while the ball is live, so the
+; scoreboard counts down during the play (a try takes no time). live_clock_start at the
+; snap (and setup_common), live_clock_tick each live frame (gs_live)
+lc_sub:         .byte 0                 ; frames into this second
+lc_secs:        .word 0                 ; seconds this play has taken off already
+live_clock_start:
+        lda #0
+        sta lc_sub
+        sta lc_secs
+        sta lc_secs+1
+        lda clock
+        sta clk_ref
+        lda clock+1
+        sta clk_ref+1
+        rts
+live_clock_tick:
+        lda pat_mode
+        bne _out
+        inc lc_sub
+        lda lc_sub
+        cmp #50
+        bcc _out
+        lda #0
+        sta lc_sub
+        inc lc_secs
+        bne +
+        inc lc_secs+1
++       lda #1
+        sta gp0
+        sta st_inplay                   ; (the stats give a kick's time to the receivers)
+        jsr clock_dec
+        lda #0
+        sta st_inplay
+_out:   rts
+
+; clock -= gp0 seconds, nothing else (but the time of possession)
+clock_dec:
+        jsr stats_clock
+        sec
         lda clock
         sbc gp0
         sta clock
@@ -407,6 +484,11 @@ crowd_frame:
         cmp #GS_OPTIONS
         bne ++
 +       lda #20
+        sta gp2
+        jmp _tgt
++       cmp #GS_FINAL                   ; the final score: the loudest of the game
+        bne +
+        lda #255
         sta gp2
         jmp _tgt
 +       lda quarter
@@ -741,6 +823,7 @@ start_game:
         sta untimed
         sta plays_run
         sta plays_run+1
+        jsr stats_clear
         lda #1
         sta quarter
         ldx nplayers
@@ -878,16 +961,17 @@ _out:   rts
 ; start whatever comes next (after the quarter / game clock checks)
 next_play:
         lda pat_mode
-        bne _go                         ; a try is played even at 0:00
+        bne start_next                  ; a try is played even at 0:00
         lda clock
         ora clock+1
-        bne _go
+        bne start_next
         lda untimed                     ; an untimed down after a defensive foul (cleared
-        bne _go                         ; at the snap: one down only)
+        bne start_next                  ; at the snap: one down only)
         jsr end_quarter
-        bcc _go
-        rts                             ; game over
-_go:    lda nx_kind
+        bcc start_next
+        rts                             ; game over, or half time
+start_next:
+        lda nx_kind
         cmp #NX_KICKOFF
         beq _kick
         ; scrimmage or try: play calling, the teams in their huddles
@@ -954,6 +1038,8 @@ end_quarter:
 +       lda #<m_endq
         ldy #>m_endq
         jsr set_msg
+        lda #BN_SWITCH
+        jsr banner_show
         clc
         rts
 _half:  inc quarter
@@ -970,7 +1056,19 @@ _half:  inc quarter
         sta nx_kind
         lda #35
         sta nx_yards
-        clc
+        lda #GS_HALF                    ; the HALF TIME! banner, then the stats, then the
+        sta gstate                      ; kickoff (start_next)
+        lda #0
+        sta gtimer
+        sta gtimer+1
+        lda #<m_half
+        ldy #>m_half
+        jsr set_msg
+        lda #160
+        jsr crowd_bump
+        lda #BN_HALF
+        jsr banner_show
+        sec
         rts
 _late:  cmp #5
         bcs _over                       ; overtime ran out: a tie
@@ -991,11 +1089,41 @@ _late:  cmp #5
         sta nx_kind
         lda #35
         sta nx_yards
+        lda #BN_SWITCH
+        jsr banner_show
         clc
         rts
 _over:  jsr game_over
         sec
         rts
+
+; half time: the banner stays up until fire (a demo goes on by itself), then the stats
+gs_half:
+        jsr sim_dead_tick
+        lda #BANNER_FRAMES
+        sta banner_t
+        inc gtimer
+        bne +
+        inc gtimer+1
++       jsr hud_score
+        jsr hud_msg
+        lda gtimer+1
+        bne +
+        lda gtimer
+        cmp #50
+        bcc _out
++       lda p_new
+        ora p_new+1
+        and #JOY_FIRE
+        bne _go
+        lda nplayers
+        bne _out
+        lda gtimer
+        cmp #200
+        bcc _out
+_go:    lda #0
+        jmp stats_open
+_out:   rts
 
 game_over:
         lda #GS_OVER
@@ -1014,7 +1142,13 @@ game_over:
 ;---------------------------------------------------------------------------------------
 ; play calling: each human picks with left / right and fire; the computer picks at once
 gs_call:
-        jsr sim_huddle
+        lda key_new                     ; F1: the playbook
+        and #KEY_F1
+        beq +
+        jsr book_open
+        bcc +
+        rts
++       jsr sim_huddle
         lda #0
         rol a
         sta huddled                     ; 1: the huddles have formed
@@ -1073,6 +1207,102 @@ _n:     dex
         jmp do_setup
 _hud:   jsr hud_score
         jmp hud_menus
+
+;---------------------------------------------------------------------------------------
+; the playbook: the chalkboard pages (tools/playbook_art.py). One player sees his own
+; side's pages, two players the offense's and then the defense's. Fire, F1 or right
+; turns the page, left turns back; after the last page, back to the play call.
+; book_open: carry set if the pages opened (not in a demo)
+book_open:
+        lda nplayers
+        bne +
+        clc
+        rts
++       ldy #0
+        cmp #2
+        beq _off                        ; two players: both sides
+        ldx #0                          ; one player: his side
+        lda team_ctrl
+        bne +
+        inx
++       cpx off_team
+        bne _def
+_off:   ldx #0
+-       txa
+        sta book_list,y
+        iny
+        inx
+        cpx #BOOK_OFF_PAGES
+        bne -
+        lda nplayers
+        cmp #2
+        bne _set
+_def:   lda #BOOK_OFF_PAGES
+        sta book_list,y
+        iny
+_set:   sty book_n
+        lda #0
+        sta book_i
+        lda cam_x
+        sta book_cam
+        lda cam_x+1
+        sta book_cam+1
+        lda #GS_BOOK
+        sta gstate
+        lda #SFX_BLIP
+        jsr sfx_play
+        jsr book_show
+        sec
+        rts
+
+book_show:
+        ldx book_i
+        lda book_list,x
+        jmp vid_load_book
+
+gs_book:
+        lda p_new
+        ora p_new+1
+        sta gp0
+        and #JOY_LEFT
+        beq _fwd
+        lda book_i
+        beq _hud
+        dec book_i
+        bra _turn
+_fwd:   lda key_new
+        and #KEY_F1
+        bne _next
+        lda gp0
+        and #(JOY_FIRE | JOY_RIGHT)
+        beq _hud
+_next:  inc book_i
+        lda book_i
+        cmp book_n
+        bcs _close
+_turn:  lda #SFX_BLIP
+        jsr sfx_play
+        jsr book_show
+_hud:   jsr hud_score
+        ldy #1
+        jsr hud_clear_row
+        lda #4
+        sta hud_ink
+        ldx #1
+        ldy #1
+        jsr hud_at
+        lda #<t_book
+        ldy #>t_book
+        jmp hud_puts
+_close: lda book_cam                    ; back to the play call, as it was
+        sta cam_x
+        lda book_cam+1
+        sta cam_x+1
+        lda #GS_CALL
+        sta gstate
+        lda #SFX_BLIP
+        jsr sfx_play
+        jmp vid_load_field
 
 ; A = number of menu choices for team gp3
 menu_count:
@@ -1259,6 +1489,9 @@ gs_lineup:
         sta gtimer
         sta dg_t
         sta dg_t+1
+        lda #$ff                        ; a defending person starts on the middle linebacker
+        sta pre_pick
+        sta pre_pick+1
         jsr meter_start
 +       jsr hud_score
         jmp hud_play_name
@@ -1386,6 +1619,7 @@ _no:    rts
 
 gs_live:
         jsr sim_tick
+        jsr live_clock_tick
         jsr pen_live_tick
         lda play_result
         beq +
@@ -1415,24 +1649,17 @@ gs_over:
         inc gtimer+1
 +
         jsr hud_final
-        lda gtimer+1
-        bne +
-        lda gtimer
-        cmp #100
+        lda gtimer                      ; the buzzer over the field, then (fire, or after
+        cmp #50                         ; 4 seconds) the final score
         bcc _out
-+       lda p_new
+        lda p_new
         ora p_new+1
         and #JOY_FIRE
         bne _t
-        lda gtimer+1
-        cmp #3                          ; (a demo restarts by itself)
+        lda gtimer
+        cmp #200
         bcc _out
-        lda nplayers
-        bne _out
-_t:     lda attract
-        beq +
-        jmp attract_stop
-+       jmp title_enter
+_t:     jmp final_open
 _out:   rts
 
 ; players slow down after the whistle
@@ -1483,6 +1710,7 @@ play_over:
 +       jsr pen_declined
 _play:  lda off_team
         sta po_team
+        jsr stats_play
         lda play_result
         asl a
         tax
@@ -1525,7 +1753,8 @@ _disp:  jmp (pr_tab,x)
 pr_tab: .word pr_tackle, pr_tackle, pr_tackle, pr_incomplete, pr_td, pr_tackle
         .word pr_touchback, pr_fg_good, pr_fg_miss
 
-; game clock: the play's time, plus 15 s between plays while the clock runs
+; game clock at the whistle: whatever of the play's time live_clock_tick hasn't taken off
+; yet (normally none), the two-minute warning, and 15 s between plays while the clock runs
 run_clock:
         lda play_frame
         sta tmp4
@@ -1536,9 +1765,19 @@ run_clock:
         lda #0
         sta tmp5+1
         jsr div16
+        sec
         lda tmp6
+        sbc lc_secs
         sta gp0
-        lda #0                          ; after a tackle in bounds the clock keeps
+        lda tmp6+1
+        sbc lc_secs+1
+        bcs +
+        lda #0                          ; (taken already)
+        sta gp0
++       beq +
+        lda #255                        ; (more than 255 s: as much as it can)
+        sta gp0
++       lda #0                          ; after a tackle in bounds the clock keeps
         sta runoff                      ; running between plays
         lda play_result
         cmp #PR_TACKLE
@@ -1547,7 +1786,12 @@ run_clock:
         sta runoff
         lda #RUNOFF_FRAMES
         sta runoff_t
-+       jmp clock_sub
++       lda #1                          ; (the stats give a kick's time to the receivers)
+        sta st_inplay
+        jsr clock_sub_ref               ; (clk_ref: the clock at the snap)
+        lda #0
+        sta st_inplay
+        rts
 
 pr_td:
         lda #255
@@ -1788,7 +2032,8 @@ _l:     lda fd_x+1
         lda fd_x
         cmp los_x
         bcc next_down
-_fd:    lda #110
+_fd:    jsr stats_fd
+        lda #110
         jsr crowd_bump
         lda #<m_first
         ldy #>m_first
@@ -2082,7 +2327,17 @@ _tm:    stx gp3
         ldx #38
         ldy #0
         jsr hud_at
-        lda quarter
+        lda gstate                      ; half time (the clock is already the 3rd quarter's)
+        cmp #GS_HALF
+        beq _half
+        cmp #GS_STATS
+        bne _q
+        lda st_final
+        bne _q
+_half:  lda #<t_halft
+        ldy #>t_halft
+        jmp hud_puts
+_q:     lda quarter
         cmp #5
         bcc +
         lda #<t_ot
@@ -2301,7 +2556,30 @@ _n:     ldx gp3
         inx
         cpx #2
         bne _t
-        rts
+        ; the playbook hint, where the menus leave room
+        lda nplayers
+        beq _nob
+        lda #8
+        sta hud_ink
+        lda nplayers
+        cmp #2
+        bne _one
+        ldx #73                         ; two players: in the corner
+        ldy #1
+        jsr hud_at
+        lda #<t_bookhint2
+        ldy #>t_bookhint2
+        jmp hud_puts
+_one:   ldx #66                         ; one player: in the computer's half
+        lda team_ctrl
+        bne +
+        ldx #26
++       ldy #1
+        jsr hud_at
+        lda #<t_bookhint
+        ldy #>t_bookhint
+        jmp hud_puts
+_nob:   rts
 
 ; name of team x's current choice -> A/Y
 choice_name:
@@ -2439,6 +2717,7 @@ t_rd:           .null "RD"
 t_th:           .null "TH"
 t_q:            .null " QTR"
 t_ot:           .null "OVERTIME"
+t_halft:        .null "HALF TIME"
 t_and:          .null " & "
 t_goal:         .null "GOAL"
 t_on:           .null "BALL ON "
@@ -2446,6 +2725,9 @@ t_try:          .null "TRY FOR POINTS"
 t_off:          .null " OFFENSE: "
 t_def:          .null " DEFENSE: "
 t_ready:        .null "READY"
+t_book:         .null "PLAYBOOK      FIRE, F1 OR RIGHT: NEXT PAGE      LEFT: PAGE BACK"
+t_bookhint:     .null "F1: PLAYBOOK"
+t_bookhint2:    .null "F1 BOOK"
 t_hike:         .null "FIRE TO HIKE"
 t_kick:         .null "FIRE TO KICK OFF"
 t_kickoff:      .null "KICKOFF"
@@ -2466,6 +2748,7 @@ m_tackle:       .null "TACKLED"
 m_first:        .null "FIRST DOWN!"
 m_downs:        .null "TURNOVER ON DOWNS"
 m_endq:         .null "END OF THE QUARTER"
+m_half:         .null "FIRE: THE FIRST HALF'S STATS"
 m_tmw:          .null "TWO-MINUTE WARNING"
 m_fumlost:      .null "FUMBLE - TURNOVER!"
 m_fumrec:       .null "FUMBLE - RECOVERED"

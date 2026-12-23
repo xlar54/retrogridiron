@@ -10,7 +10,7 @@ running it overwrites hand edits. `tools/build_assets.py` converts them on every
 | `players.png` | 16x24 cells, facing right. Columns: stand, run 0-3, stance, throw, dive, down, catch. One row per kit, in the order of `KITS` in `art.py` (12 rows) |
 | `misc.png` | 16x8 cells: ball flat, nose up, nose down, end over end, shadow, player 1 ring, player 2 ring, arrow, penalty flag, the first-down line leaning -4 to +4 pixels (9 cells), its top and bottom stubs, then the green and red triangles over the controlled player (frames 20 and 21: their inside is 4 diagonal stripes in marker colours that the build maps to palette entries 176-183, which the game cycles every frame for the shimmer) |
 | `referee.png` | 32x32 cells, front view: walk 0-1, stand, false start 0-1, offside, holding 0-1, pass interference 0-1, personal foul 0-1, face mask 0-1, delay, point (`REF_POSES` in `art.py`) |
-| `banners.png` | 568x48 each, one under the other: TOUCHDOWN!, FIELD GOAL!, SAFETY!, INTERCEPTION!, FUMBLE! (white letters, red outline, dark shadow) |
+| `banners.png` | 568x48 each, one under the other: TOUCHDOWN!, FIELD GOAL!, SAFETY!, INTERCEPTION!, FUMBLE!, SWITCH SIDES, HALF TIME! (white letters, red outline, dark shadow) |
 | `title.png` | 640x184 title picture (quantised to 168 colours with dithering) |
 | `helmets.png` | 96x48 cells, facing right, one row per kit (the kit's helmet, stripe and mask colours) |
 | `logos_src.png` | The computer makers' logos (supplied picture, 2172x724). `art.py` cuts each team's logo out of it (`DECALS`: a box per team, or a text) |
@@ -38,7 +38,21 @@ running it overwrites hand edits. `tools/build_assets.py` converts them on every
 * `KITS`: each kit's players (and the same with the away base colours), attic `$8080000`.
   `REFCHR` (referee frames, `$80B0000`), `BANNR` (banners, `$8140000`: a 71x6 map padded to
   512 bytes, then the tiles), `TTILE`/`TMAP` (title, `$80D0000`/`$80F0000`), `WHSTL`
-  (`$80F8000`), `HELMS` (`$8100000`), `DECAL` (`$8110000`).
+  (`$80F8000`), `HELMS` (`$8100000`), `DECAL` (`$8130000`).
+* `BOOK0`..`BOOK4`: the playbook pages, drawn by `tools/playbook_art.py` from
+  `src/playbook.asm` (not from a PNG here), then the game stats board (`BOOK_STATS`: only
+  chalk lines; the game prints the stats over it), then the final score screen
+  (`BOOK_FINAL`, from `final.png`), attic `$8160000` + page * `$20000`. Each page:
+  its 81x23 word map (like `TMAP`), padded to `$1000`, then its tiles, copied over the field
+  tiles at chip `$20000` while the page shows. They use only the fixed colours 0-15.
+  The final page's tiles are followed by the digits' tiles, unshared and in order (digit d,
+  row r, column c at `FIN_DCHAR0 + d * FIN_DSTEP + r * FIN_DW + c`); the game writes the
+  score's characters into the map at rows `FIN_ROW0`.. and draws the helmets and decals
+  over the page. Its tiles must end before the overlay area (the helmets go there).
+* `final.png` (made by `tools/art.py final`, editable): 640x136, FINAL in the top 40 rows,
+  then the digits 0-9 in 64x48 cells, then the dash in the first 64x48 cell (put on the
+  page between the scores, centred on the middle line). White, red (230,50,40) and near black (8,8,12) are
+  kept; anything see-through becomes the board's colour.
 * `src/gen/assets.asm` (sizes, frame counts, offsets), `palette.asm`, `manifest.asm`
   (the files to load into attic at boot), `tables.asm` (kit palettes, end-zone and text
   colours, kit names, the decal palette, banner sizes; included at the end as data).

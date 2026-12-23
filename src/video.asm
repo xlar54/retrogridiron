@@ -1171,6 +1171,36 @@ vid_load_title:
         jsr big_copy
         jmp vid_map_title
 
+; playbook page A's tiles and map over the field's (ATTIC_BOOK + A * BOOK_STRIDE: the
+; map, then the tiles at BOOK_MAP_SPACE); vid_load_field puts the field back
+vid_load_book:
+        .cerror BOOK_STRIDE != $20000, "vid_load_book steps the bank byte by 2"
+        tax
+        asl a
+        sta gp0                         ; the page's bank offset
+        lda book_tbytes_lo,x
+        sta bc_len
+        lda book_tbytes_hi,x
+        sta bc_len+1
+        lda book_tbytes_bk,x
+        sta bc_len+2
+        jsr _base
+        lda #>BOOK_MAP_SPACE
+        sta ptr1+1
+        #SET_PTR2 TILE_CHIP
+        jsr big_copy
+        jsr _base
+        #SET_PTR2 MAP_CHIP
+        #SET_LEN TMAP_BYTES
+        jsr big_copy
+        jmp vid_map_title
+_base:  #SET_PTR1 ATTIC_BOOK
+        clc
+        lda ptr1+2
+        adc gp0
+        sta ptr1+2
+        rts
+
 ;---------------------------------------------------------------------------------------
 ; vid_load_assets: field tiles, map and sprite characters from attic into chip RAM
 ; (after rom_unprotect: the tiles start at $20000)

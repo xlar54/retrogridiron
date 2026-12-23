@@ -446,7 +446,8 @@ options_enter:
         lda #1
         jsr pal_title
         jsr apply_kits
-        ; the decals' colours in the misc entries (field_start's vid_palette puts them back)
+; the decals' colours in the misc entries (field_start's vid_palette puts them back)
+decal_colours:
         ldx #0
         ldy #PAL_AWAY + KIT_COLOURS
 -       lda decal_rgb,x
@@ -1086,18 +1087,26 @@ _o:     phx
         sta obj_force
         rts
 
-; the two helmets (facing each other) with their decals, "VS" between
+; the two helmets (facing each other) with their decals: on the options panel (dh_mode 0)
+; or the final score screen (dh_mode 2: stats.asm final_draw)
 HELM_X          = 8 * TPANEL_X + 28
+FHELM_X0        = 160 - 8 * HELM_OBJS   ; the final score: centred over each half
+FHELM_X1        = 480 - 8 * HELM_OBJS
+dh_mode:        .byte 0
 draw_helmets:
         ldx #0
         jsr _one
         ldx #1
 _one:   stx dh_side
-        lda #<HELM_X
+        txa
+        clc
+        adc dh_mode
+        tay
+        lda helm_xl,y
         sta obj_x
-        lda #>HELM_X
+        lda helm_xh,y
         sta obj_x+1
-        lda helm_y,x
+        lda helm_y,y
         sta obj_y
         lda #0
         sta obj_y+1
@@ -1122,12 +1131,19 @@ _one:   stx dh_side
         lda team_sel,x
         cmp #TEAMS_N
         bcs _out
-        lda decal_x,x
+        txa
+        clc
+        adc dh_mode
+        tay
+        clc                             ; the decal: + 1 (facing right) or + 31
+        lda helm_xl,y
+        adc decal_dx,x
         sta obj_x
-        lda decal_xh,x
+        lda helm_xh,y
+        adc #0
         sta obj_x+1
         clc
-        lda helm_y,x
+        lda helm_y,y
         adc #12
         sta obj_y
         lda #0
@@ -1150,9 +1166,10 @@ _one:   stx dh_side
         jmp obj_strip
 _out:   rts
 dh_side:        .byte 0
-helm_y:         .byte 20, 102
-decal_x:        .byte <(HELM_X + 1), <(HELM_X + 31)
-decal_xh:       .byte >(HELM_X + 1), >(HELM_X + 31)
+helm_xl:        .byte <HELM_X, <HELM_X, <FHELM_X0, <FHELM_X1
+helm_xh:        .byte >HELM_X, >HELM_X, >FHELM_X0, >FHELM_X1
+helm_y:         .byte 20, 102, 8, 8
+decal_dx:       .byte 1, 31
 
 opt_px_lo:      .byte <(HELM_X + 120), <(HELM_X + 120)
 opt_px_hi:      .byte >(HELM_X + 120), >(HELM_X + 120)

@@ -40,6 +40,7 @@ the ball, red while it doesn't (one triangle with one player, one each with two)
 | Title | fire: the options screen (after 30 seconds the computer plays a demo game; fire stops it) |
 | Options | up / down: choose a line; left / right: change it; fire on START GAME kicks off; fire on a team name types your own (RETURN ends, DEL deletes) |
 | Play calling (the teams walk into their huddles, each a ring 8 yards back on its own side; once both calls are in and the huddles have formed, they break and line up) | left / right through the plays (offense: 12 plays, PUNT, FIELD GOAL; after a touchdown: KICK EXTRA POINT or a play to go for two); fire to choose |
+| The playbook (F1 while calling plays) | chalkboard diagrams of the plays, Xs and Os with routes, run paths, blocks, rushes, man and zone coverage. One player sees their own side (offense: 2 pages of 6 plays; defense: 1 page of the 5 calls and a key); two players see the offense's pages, then the defense's. Fire, F1 or right turns the page, left turns back; after the last page you are back at the play call with your choice unchanged. The clock still runs off while the pages show |
 | Before the snap | fire hikes the ball |
 | Between plays | up calls a timeout (3 a half, 2 in overtime; the "o"s on the scoreboard) |
 | Kicks (kickoff, punt, field goal, extra point) | the kick meter: fire stops the power bar, fire again stops the aim marker (nearer the centre is straighter; it swings across in 0.8 s). Hold down as you set the power on a kickoff for an onside kick |
@@ -126,9 +127,11 @@ Rules
 * A punt or field goal kicked by a person goes as far and as straight as the meter says. A
   punt aimed far from the centre is shanked (half the distance). A field goal needs enough
   power for the distance, and the aim window gets narrower the longer the kick.
-* The clock runs during plays, then 15 seconds after an in-bounds tackle, counted down
-  while the teams line up. It stops for incomplete passes, going out of bounds, scores
+* The clock runs during plays (the scoreboard counts down as the play goes), then 15
+  seconds after an in-bounds tackle, counted down while the teams line up. It stops for incomplete passes, going out of bounds, scores
   (safeties too), changes of possession and timeouts. A quarter can end between plays.
+* Receivers whose routes would take them out the back of the end zone stop 1.5 yards
+  inside the end line and weave across it, waiting for the ball.
 * A runner who steps over the sideline is out there, even if the same step takes him over
   the goal line. A quarterback who crosses the line of scrimmage is a runner and can't
   throw.
@@ -151,7 +154,29 @@ Rules
   and the offense keeps a touchdown scored on a defensive foul. Fouls near the goal line are
   half the distance to the goal.
 * Teams switch ends every quarter. A tie after the fourth quarter goes to sudden-death
-  overtime (any score wins). A tie after overtime stands.
+  overtime (any score wins). A tie after overtime stands. A SWITCH SIDES banner marks the
+  change of ends after the 1st and 3rd quarters and before overtime.
+* Half time: a HALF TIME! banner stays up until fire, then the game stats screen, then fire
+  again for the second-half kickoff. After the game the buzzer sounds over the field, then
+  (fire, or after 4 seconds) the final score screen: both helmets with their logos, the
+  names, a big FINAL and the score in the banners' lettering (a dash between), fireworks
+  going off over it (RRB objects, each burst with a bang) and the crowd at its loudest.
+  Fire there shows the final stats; fire again goes back to the title. (A computer-only
+  demo moves on by itself at half time and after the final score, and skips the final
+  stats.)
+* Game stats, home team on the left, away team on the right: first downs (by gain and by
+  penalty), total yards (rushing + passing - sacks), rushing (attempts for yards), passing
+  (completions/attempts for yards), times sacked for yards lost, interceptions thrown,
+  fumbles lost, penalties against (count for yards), third downs made/played, punts, field
+  goals made/tried and time of possession. A play wiped out by an accepted foul counts only
+  as the penalty; tries after touchdowns count nothing; a lost fumble counts the play with
+  no yards; a quarterback brought down behind the line before he throws is a sack, one who
+  runs is a rush; one stripped behind the line is a sack to where the ball came loose,
+  whichever team recovers (and however far it is carried after). A fumble is lost by whichever team fumbled it to the other (kick returns
+  and an interceptor's fumble included); an interception stays one even if the offense
+  gets the ball back. A punt or field goal counts only if it was kicked (not when the
+  punter or holder is brought down first). Kickoff returns count toward the receivers'
+  possession; a whole punt play stays with the punting team. Returns count no yards.
 
 Architecture
 ------------
@@ -161,12 +186,14 @@ Architecture
 | `src/main.asm` | Boot (KERNAL loads into attic), takeover, the frame loop: one game tick per frame on PAL; on NTSC `tick50` skips every 6th frame, so clocks, movement and sound run at the same speed |
 | `src/video.asm` | 640x200 FCM + RRB: two screen buffers built from a template, the field map DMA'd per frame at the camera's column, fine scroll in TEXTXPOS, sprites as GOTOX slots (24 a row) with the GOTOX Y offset for pixel-exact heights, the 2-row scoreboard |
 | `src/proj.asm` | World (1/16 yard) to screen. It is the same projection `tools/art.py` draws the field with |
-| `src/playbook.asm` | The 4 formations, routes, run paths, the 12 plays (with formation and motion) and 5 defensive calls (data) |
+| `src/playbook.asm` | The 4 formations, routes, run paths, the 12 plays (with formation and motion) and 5 defensive calls (data). `tools/playbook_art.py` reads it on every build and draws the playbook pages from it, so the diagrams always match the plays (`python tools/playbook_art.py` writes previews to `target/`) |
 | `src/sim.asm` | The 22 players: steering with the hardware multiplier and divider, the huddles, formations, the snap |
 | `src/sim_ai.asm` | Player behaviour (blocking, routes, the quarterback, runners, man and zone coverage, pursuit, humans), the ball in flight, catches and interceptions, kicks, tackles, drawing in depth order |
 | `src/game.asm` | Game states, play calling, downs, scoring, kicks, clock, quarters, overtime, scoreboard, camera, the first-down line's data |
 | `src/screens.asm` | Title picture, options screen, typing team names, helmets, kit colours (sprites, palette, end zones), difficulty |
-| `src/penalty.asm` | Fouls, the flag, accepting / declining and enforcement, the referee's walk and signals with the text box, the TOUCHDOWN / FIELD GOAL / SAFETY / INTERCEPTION / FUMBLE banners |
+| `src/penalty.asm` | Fouls, the flag, accepting / declining and enforcement, the referee's walk and signals with the text box, the TOUCHDOWN / FIELD GOAL / SAFETY / INTERCEPTION / FUMBLE / SWITCH SIDES / HALF TIME banners |
+| `src/stats.asm` | The game stats: counted from each play's result, accepted penalties and the clock; the stats screen at half time and after the game (its board is a page drawn by `tools/playbook_art.py`, the text printed over it each frame); the final score screen (helmets and decals from `screens.asm`, the score's big digits written into the page's map) |
+| `src/fireworks.asm` | The final score screen's fireworks: rockets that burst into sparks with a bang (two SID voices), up to 7 at a time with 16 sparks each, drawn as RRB objects after the helmets; each burst fades through two palette entries of its own (borrowed from the field's range while the page shows) |
 | `src/sound.asm` | SID effects (SID 1, mirrored to SID 3), jingles (SID 2, mirrored to SID 4), the crowd and the referee's whistle (audio DMA) |
 
 Library modules used (`src/lib/`): `core/system`, `core/dma`, `core/math`, `files/loader`,
