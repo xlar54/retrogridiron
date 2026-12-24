@@ -239,9 +239,17 @@ Note: this is a 45GS02 target. `STZ` stores the Z register, not zero; use `LDA #
 Known differences and limits
 ----------------------------
 
-* Tested in mega65-emu only, not yet on a real MEGA65. The RRB rows are 153 characters
-  wide (81 background + 24 sprite slots). Whether the hardware can render that many per raster
-  line at H640 still has to be checked; if not, cut `SLOTS` in `src/video.asm`.
+* The RRB rows are 155 characters wide (81 background, 24 sprite slots of 3, and a GOTOX 640 +
+  blank character at the end: the VIC-IV shows each line only up to the last pixel painted, so
+  a full row ending in a sprite mid-screen showed black from there to the edge). On a real MEGA65
+  that was too much for the first raster line of each text row (it also copies the row's
+  screen bytes), which showed as a black line across every row. DBLRR (`$D051` bit 6) gives
+  the VIC-IV twice the time; it needs CHRYSCL (`$D05B`) = 0, and in V200 that still repeated
+  one text row on hardware. NORRDEL (`$D051` bit 7) must be clear as well, or the VIC-IV shows
+  a line while it is still drawing it and players on the left of crowded rows get stripes.
+  **For now F7 steps through five video setups** (`vid_mode` in `src/video.asm`; the border
+  stays black) to find the one that is right on hardware; the default is mode 3 (V400 + DBLRR
+  + CHRYSCL 0, NORRDEL clear), the one the tests called cyan. Then the switch goes.
 * No fair catches or muffed punts (see `TODO.md`). Pass interference, face mask and
   roughing come from game situations and can't be forced with `DBG_PEN`.
 * The helmet decals are the computer makers' logos (from `src/assets/logos_src.png`).

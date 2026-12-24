@@ -7,6 +7,10 @@
 ;   HUD rows (23, 24):   GOTOX fine + 80 glyph characters (the GOTOX undoes the scroll)
 ;   then SLOTS slots:    GOTOX x + 2 characters (a sprite row 16 px wide), or empty
 ;                        (GOTOX 640 and blank characters)
+;   then the terminator: GOTOX 640 + a blank character. The VIC-IV shows each raster line
+;                        only up to the last pixel painted, then the background colour, so
+;                        a full row (last slot a sprite mid-screen) went black from there
+;                        to the right edge on hardware.
 ; The field is a map of character numbers (gen FMAP, 264 x 23, row by row) in chip RAM;
 ; each frame 23 DMA copies put the visible 81 columns of each row into the back buffer.
 ; The fine scroll is the text start (TEXTXPOS = $50 - (cam_x & 7)), changed in the same
@@ -34,13 +38,14 @@ SCR_ROWS        = PF_ROWS + HUD_ROWS
         .cerror SCR_ROWS != 25, "25 rows expected"
 SLOTS           = 24
 BG_CELLS        = 81
-ROW_CELLS       = BG_CELLS + SLOTS * 3
+TERM_CELLS      = 2                     ; GOTOX 640 + blank at the end of every row
+ROW_CELLS       = BG_CELLS + SLOTS * 3 + TERM_CELLS
 ROW_BYTES       = ROW_CELLS * 2
 SLOT0_OFF       = BG_CELLS * 2
 MAP_ROW_BYTES   = FIELD_COLS * 2
 CAM_MAX         = FIELD_COLS * 8 - 640
         .cerror ROW_CELLS > 255, "CHRCOUNT is set from 8 bits"
-        .cerror SLOTS * 6 > 255, "the slots of a row are written with Z indexing"
+        .cerror SLOTS * 6 + TERM_CELLS * 2 > 255, "the slots of a row are written with Z indexing"
         .cerror SCR_ROWS * ROW_BYTES > $2000, "a screen buffer is 8 KB"
 
 SCR0            = $10000                ; screen buffers (bank 1)
@@ -150,6 +155,12 @@ vid_init:
         sta VIC4_LINESTEP+1
         lda #ROW_CELLS
         sta VIC4_CHRCOUNT
+        lda VIC4_TEXTYPOS               ; the text start as the ROM left it
+        sta vid_ty0
+        lda VIC4_TEXTYPOS+1
+        and #$0f
+        sta vid_ty0+1
+        jsr vid_apply_mode
         lda #SCR_ROWS
         sta VIC4_DISPROWS
         lda #$50
@@ -163,6 +174,81 @@ vid_init:
         jsr l_vid_show
         lda #1
         sta vid_back
+        rts
+
+;---------------------------------------------------------------------------------------
+; Raster time. A row of 153 tokens takes ~2450 of the 2592 cycles the VIC-IV has to draw a
+; raster line, and the first line of each text row also copies its 306 screen bytes: that line
+; overran, and real hardware showed a black line across each text row (mode 0). DBLRR ($D051
+; bit 6) fills the raster buffer on every 2nd physical line only, giving each render 2 lines
+; of time; CHRYSCL ($D05B) must then be 0, because the core moves to a character's next pixel
+; row once every CHRYSCL + 1 fetches (with the usual 1 the rows came out stretched on hardware).
+; V200 + DBLRR + CHRYSCL 0 (mode 1) repeated one text row on hardware, where the core's 200-line
+; pixel-row count starts partway down the screen. NORRDEL ($D051 bit 7, set at reset) must be
+; clear: with it the render writes the buffer half the next line is showing, from xcounter 719,
+; and the beam passes the left part of the screen before the RRB slots (painted after the 81
+; field characters) get there, so the first line of each DBLRR pair lost those sprite pixels
+; and the players had stripes on hardware. Clear, the render goes into the other half, shown one
+; fetch (2 lines) later. The other modes are candidates still to be tried on hardware: F7 steps
+; through them (vid_mode_key; the border stays black, the names are the marker colours they
+; had during the hardware tests):
+;   0 black   V200                          (one black line a row)
+;   1 white   V200 + DBLRR + CHRYSCL 0       (one row repeated)
+;   2 red     as 1, text start 1 line lower
+;   3 cyan    V400 + DBLRR + CHRYSCL 0       (Xemu takes this combination for V200)
+;   4 yellow  as 3, text start 1 line lower
+; Hot registers are off, so none of these registers is recalculated.
+        .weak
+VID_MODE_DEFAULT = 3
+        .endweak
+VID_MODES       = 5
+vid_mode:       .byte VID_MODE_DEFAULT
+vid_ty0:        .word 0
+l_vm_v400:      .byte 0, 0, 0, 8, 8         ; $D031 bit 3
+l_vm_d051:      .byte $80, $40, $40, $40, $40 ; NORRDEL as reset; DBLRR, NORRDEL clear
+l_vm_chry:      .byte 1, 0, 0, 0, 0
+l_vm_ty:        .byte 0, 0, 1, 0, 1
+l_vm_border:    .byte 0, 0, 0, 0, 0           ; black in every mode (was the mode's marker colour)
+
+vid_apply_mode:
+        ldx vid_mode
+        lda VIC3_CTRL
+        and #%11110111
+        ora l_vm_v400,x
+        sta VIC3_CTRL
+        lda l_vm_d051,x
+        sta VIC4_RRBCTRL
+        lda l_vm_chry,x
+        sta VIC4_CHRYSCL
+        clc
+        lda vid_ty0
+        adc l_vm_ty,x
+        sta VIC4_TEXTYPOS
+        lda vid_ty0+1
+        adc #0
+        sta tmp0
+        lda VIC4_TEXTYPOS+1
+        and #$f0
+        ora tmp0
+        sta VIC4_TEXTYPOS+1
+        lda l_vm_border,x
+        sta BORDERCOL
+        rts
+
+; once a frame: F7 steps to the next video mode
+vid_mode_key:
+        lda key_new
+        and #KEY_F7
+        beq l_vmk_out
+        ldx vid_mode
+        inx
+        cpx #VID_MODES
+        bcc l_vmk_set
+        ldx #0
+l_vmk_set:
+        stx vid_mode
+        jmp vid_apply_mode
+l_vmk_out:
         rts
 
 ; the palette from gen/palette.asm (nibble-swapped for the VIC-IV)
@@ -324,6 +410,28 @@ l_vt_blank:
         bne l_vt_blank
         dex
         bne -
+        ; the terminator: GOTOX 640 + a blank character, so the last pixel painted is always
+        ; off the right edge (the VIC-IV shows each line only up to the last pixel painted)
+        lda #<640
+        sta [vptr0],z
+        lda #$90
+        sta [vptr1],z
+        inz
+        lda #>640
+        sta [vptr0],z
+        lda #0
+        sta [vptr1],z
+        inz
+        lda #<BLANK_CHAR
+        sta [vptr0],z
+        lda #0
+        sta [vptr1],z
+        inz
+        lda #>BLANK_CHAR
+        sta [vptr0],z
+        lda #0
+        sta [vptr1],z
+        inz
         jsr l_vt_step
         inc gp1
         lda gp1

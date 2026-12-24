@@ -67,6 +67,7 @@ main_loop:
         bcs main_loop                   ; (clocks, physics, sound) runs at PAL speed; the
         inc frames_done                 ; screen just shows the last frame once more
         jsr read_input
+        jsr vid_mode_key
         jsr sfx_frame
         jsr mus_tick
         jsr whistle_frame

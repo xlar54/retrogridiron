@@ -2712,10 +2712,66 @@ _fly:   lda #56
         sta b_T
         lda #48
         sta b_H
-        lda #BK_FG
+        ; a kick that reaches the end line (sp0 = 0 or 1920) goes on through the uprights: the
+        ; flight lands 1/4 further along the same line, so at the end line (4/5 of the flight)
+        ; its height is 4 H 0.8 0.2 = 0.64 H = 46 lines, between the crossbar (26) and the
+        ; tops of the uprights (72), not down at the foot of the post. Short kicks come down
+        ; at the goal line as before.
+        lda sp0
+        ora sp0+1
+        beq _thru
+        lda sp0
+        cmp #<1920
+        bne _kick
+        lda sp0+1
+        cmp #>1920
+        bne _kick
+_thru:  sec                             ; sp0 += (sp0 - ball_x) / 4
+        lda sp0
+        sbc ball_x
+        sta gp2
+        lda sp0+1
+        sbc ball_x+1
+        jsr _q4
+        clc
+        lda sp0
+        adc gp2
+        sta sp0
+        lda sp0+1
+        adc gp2+1
+        sta sp0+1
+        sec                             ; sp1 += (sp1 - ball_y) / 4
+        lda sp1
+        sbc ball_y
+        sta gp2
+        lda sp1+1
+        sbc ball_y+1
+        jsr _q4
+        clc
+        lda sp1
+        adc gp2
+        sta sp1
+        lda sp1+1
+        adc gp2+1
+        sta sp1+1
+        lda #70                         ; 56 * 5 / 4 ticks
+        sta b_T
+        lda #72
+        sta b_H
+_kick:  lda #BK_FG
         jsr throw_to_pos
         lda #SFX_KICK
         jmp sfx_play
+; A:gp2 (signed 16 bits, A the high byte) / 4 -> gp2 (arithmetic shift)
+_q4:    sta gp2+1
+        ldx #2
+-       lda gp2+1
+        cmp #$80
+        ror gp2+1
+        ror gp2
+        dex
+        bne -
+        rts
 
 ; a field goal from the kick meter: power gives the range (30 to 65 yards), and the aim
 ; must land within a window that narrows with distance -> b_good, sp0 / sp1

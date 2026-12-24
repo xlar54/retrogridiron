@@ -12,6 +12,8 @@ VIC3_ROMBANK            = $D030
 VIC3_CTRL               = $D031         ; bit6 = 40 MHz, bit7 = H640
 VIC4_TEXTXPOS           = $D04C         ; 12 bit, H640 units
 VIC4_TEXTYPOS           = $D04E
+VIC4_RRBCTRL            = $D051         ; bit6 DBLRR, bit7 NORRDEL (bits 0-5 raster-X compare)
+VIC4_CHRYSCL            = $D05B         ; physical lines per character pixel row - 1 (0 with DBLRR)
 VIC4_CTRL               = $D054         ; bit0 CHR16, bit2 FCLRHI
 VIC4_LINESTEP           = $D058         ; bytes per screen row
 VIC4_SDBDRWD            = $D05C         ; side border width
